@@ -7,7 +7,7 @@ and the 360 system calls, graphics, audio and input are replaced with PS3 code
 and phases, `docs/IMPORTS.md` for the system functions to implement.
 
 **No game code or data is included.** You need your own copy of the Xbox 360
-game. The recompiled output is generated locally and never committed.
+game. The recompiled output is generated locally and never committed. You're also supposed to decrypt and decompress the original xex file with xextool.exe (CMD: "xextool -e u -c u default.xex")
 
 ## Phase 0: recompiler setup (WSL)
 
