@@ -1,0 +1,166 @@
+# XenonRecomp configuration for Super Meat Boy (Xbox 360, default.xex).
+# Paths are relative to this file. Run from this folder:
+#   XenonAnalyse ../game/default_plain.xex smb_switch_tables.toml
+#   XenonRecomp smb.toml ../runtime/ppc_context.h
+# The generated C++ (out/) is a translation of the game's own code: it is
+# never committed (see .gitignore).
+
+[main]
+file_path = "../game/default_plain.xex"   # decrypted, uncompressed (see README)
+out_directory_path = "out"
+switch_table_file_path = "smb_switch_tables.toml"
+
+# PS3: emit vector code for a big-endian host (patches/xenonrecomp-smb-3.patch,
+# helpers in runtime/ppc_vector_be.h). Run XenonRecomp with
+# ../runtime/ppc_context.h as its second argument.
+big_endian_host = true
+
+# Optimisations: leave off until a plain recompile runs.
+# skip_lr = true
+# skip_msr = true
+# ctr_as_local = true
+# xer_as_local = true
+# reserved_as_local = true
+# cr_as_local = true
+# non_argument_as_local = true
+# non_volatile_as_local = true
+
+# Register save/restore helpers (tools/find_helpers.py). The game links two
+# copies of each; these are the ones most of the code calls.
+restgprlr_14_address = 0x822385F0
+savegprlr_14_address = 0x822385A0
+restfpr_14_address   = 0x82238EBC
+savefpr_14_address   = 0x82238E70
+restvmx_14_address   = 0x821B9638
+savevmx_14_address   = 0x821B93A0
+restvmx_64_address   = 0x821B96CC
+savevmx_64_address   = 0x821B9434
+
+# setjmp / longjmp (the C runtime's, used by the image loader's libjpeg for
+# its error handling) and the two long-branch thunks each is called through.
+# They can't be ordinary functions: longjmp has to resume the caller of
+# setjmp, so XenonRecomp emits host setjmp/longjmp at each call site
+# (needs xenonrecomp-smb-6.patch for the list form).
+setjmp_addresses  = [0x826882B0, 0x82117310, 0x82702624]
+longjmp_addresses = [0x82687AF0, 0x82115900, 0x82700C14]
+
+# The second copies (needs patches/xenonrecomp-smb-2.patch). Without these,
+# every call into the other copy came out as "// ERROR <address>".
+restgprlr_14_address_2 = 0x821B9A30
+savegprlr_14_address_2 = 0x821B99E0
+restfpr_14_address_2   = 0x821B9AFC
+savefpr_14_address_2   = 0x821B9AB0
+restvmx_14_address_2   = 0x82688D18
+savevmx_14_address_2   = 0x82688A80
+restvmx_64_address_2   = 0x82688DAC
+savevmx_64_address_2   = 0x82688B14
+
+# Not code: zero padding between functions, and the 8-byte exception-handler
+# record (handler 0x820D7360 + data pointer) in front of functions that use
+# structured exception handling (0x820E0F90 for the C++ ones). Without these the scan turns each padding
+# word into a 4-byte function and runs the record into the function after it.
+invalid_instructions = [
+    { data = 0x00000000, size = 4 },
+    { data = 0x820D7360, size = 8 },
+    { data = 0x820E0F90, size = 8 },   # second handler (C++ exceptions)
+]
+
+# setjmp / longjmp: remove these two lines if the game doesn't use them.
+# setjmp_address  = 0x0
+# longjmp_address = 0x0
+
+# Function bounds for the functions with switch tables whose cases come right
+# after the bctr: XenonRecomp's own analysis ends these functions at the bctr
+# ("Switch case ... is trying to jump outside function"). Bounds are from the
+# Ghidra export (start of this function to start of the next).
+functions = [
+    { address = 0x821502B8, size = 0x7E8 },
+    { address = 0x821B16C8, size = 0x8A4 },
+    { address = 0x821D51B8, size = 0x42C },
+    { address = 0x821D66E8, size = 0x458 },
+    { address = 0x822C6788, size = 0x7C0 },
+    { address = 0x82329090, size = 0x114 },
+    { address = 0x823309C0, size = 0x418 },
+    { address = 0x8238AF48, size = 0x198 },
+    { address = 0x82437428, size = 0x294 },
+    { address = 0x82579880, size = 0x888 },
+    { address = 0x8257A130, size = 0x80 },
+    { address = 0x8257A1D0, size = 0xC4 },
+    { address = 0x8257A2A0, size = 0x68 },
+    { address = 0x8257A320, size = 0x380 },
+    { address = 0x8257A6B8, size = 0xA0 },
+    { address = 0x8257A768, size = 0x198 },
+    { address = 0x8257A958, size = 0x220 },
+    { address = 0x8257AB90, size = 0x130 },
+    { address = 0x8257D4D8, size = 0x12C },
+    { address = 0x825B1240, size = 0x320 },
+    # functions where another function branched into the middle of them
+    # (XenonRecomp had split them; bounds from the Ghidra export)
+    { address = 0x821F4728, size = 0x848 },
+    { address = 0x8223E448, size = 0x17C },
+    { address = 0x8223EF50, size = 0x27C },
+    { address = 0x8223F1CC, size = 0x1BC },
+    { address = 0x8223F3D8, size = 0xAC8 },
+    { address = 0x8224B660, size = 0x98 },
+    { address = 0x822E70D0, size = 0xF54 },
+    { address = 0x82412C10, size = 0xD4 },
+    { address = 0x82413970, size = 0x1A8 },
+    { address = 0x8243AF98, size = 0x160 },
+    { address = 0x825B8778, size = 0x74 },
+    { address = 0x825E33D0, size = 0x410 },
+    { address = 0x825F0CE8, size = 0x1CC },
+    { address = 0x826960E0, size = 0x2F0 },
+    # switch whose out-of-range check is a conditional return (bgtlr)
+    { address = 0x8242F3C8, size = 0x80 },
+    # entry points the thunks jump to that sit inside a larger function
+    # (small functions the analysis merged into the one before them, and
+    # __chkstk's second entry); overlapping the parent is fine
+    { address = 0x822C6E48, size = 0x138 },
+    { address = 0x82330AA0, size = 0x198 },
+    { address = 0x82330BA8, size = 0x90 },
+    { address = 0x82330BF0, size = 0x48 },
+    { address = 0x82330CC0, size = 0x120 },
+    { address = 0x82330CF0, size = 0xF0 },
+    { address = 0x82330D00, size = 0xE0 },
+    { address = 0x82330D08, size = 0xD8 },
+    { address = 0x82330D18, size = 0xC8 },
+    { address = 0x82330D48, size = 0x98 },
+    { address = 0x82330D70, size = 0x70 },
+    { address = 0x82330D78, size = 0x68 },
+    { address = 0x82330D88, size = 0x58 },
+    { address = 0x82330DB8, size = 0x28 },
+    { address = 0x8238AFD0, size = 0x148 },
+    { address = 0x82437678, size = 0x58 },
+    { address = 0x82579F58, size = 0x1D8 },
+    { address = 0x82579F68, size = 0x1C8 },
+    { address = 0x8257A050, size = 0xE0 },
+    { address = 0x8257A240, size = 0x60 },
+    { address = 0x8257A270, size = 0x30 },
+    { address = 0x8257A398, size = 0x320 },
+    { address = 0x8257A3D8, size = 0x2E0 },
+    { address = 0x8257A428, size = 0x290 },
+    { address = 0x8257A440, size = 0x278 },
+    { address = 0x8257A4C8, size = 0x1F0 },
+    { address = 0x8257A518, size = 0x1A0 },
+    { address = 0x8257A558, size = 0x160 },
+    { address = 0x8257A5A8, size = 0x110 },
+    { address = 0x8257A5F0, size = 0xC8 },
+    { address = 0x8257A630, size = 0x88 },
+    { address = 0x8257A648, size = 0x70 },
+    { address = 0x8257A728, size = 0x40 },
+    { address = 0x8257AB10, size = 0x80 },
+    { address = 0x8257AC80, size = 0x50 },
+    { address = 0x8257D5C0, size = 0x50 },
+    { address = 0x8257D5C8, size = 0x48 },
+    { address = 0x8257D5D0, size = 0x40 },
+    { address = 0x8257D5D8, size = 0x38 },
+    { address = 0x8257D5E0, size = 0x30 },
+    { address = 0x825B1340, size = 0x238 },
+    { address = 0x825B1378, size = 0x200 },
+    { address = 0x825B1448, size = 0x130 },
+    { address = 0x825B1488, size = 0xF0 },
+    { address = 0x825B14C8, size = 0xB0 },
+    { address = 0x825B1508, size = 0x70 },
+    { address = 0x82687A04, size = 0x2C },
+    { address = 0x826962C0, size = 0x120 },
+]

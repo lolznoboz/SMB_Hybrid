@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Find the switch jump tables in Super Meat Boy's 360 code and write them in
+XenonAnalyse's TOML format.
+
+XenonAnalyse finds none in this game: its patterns expect the instructions
+in one fixed order (lis, addi, rlwinm, lwzx, ...), but this game's compiler
+interleaves them (lis, rlwinm, addi, lwzx) and pads the offset form with a
+nop. This scanner instead simulates the few instructions between the range
+check and the bctr, so the order doesn't matter.
+
+usage: find_switches.py <decrypted xex> <out.toml>
+"""
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from find_helpers import load_image  # noqa: E402
+
+BASE = 0x82000000
+
+
+def sx16(v):
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def branch_target(pc, w):
+    """bc target, or None if w isn't a relative bc."""
+    if w >> 26 != 16 or w & 3:
+        return None
+    return pc + sx16(w & 0xFFFC)
+
+
+def main():
+    data = load_image(open(sys.argv[1], "rb").read())
+    W = struct.unpack(">%dI" % (len(data) // 4), data[:len(data) // 4 * 4])
+    word = lambda a: W[(a - BASE) // 4]
+    end = BASE + len(W) * 4
+    tables, skipped = [], []
+
+    for i in range(len(W)):
+        if W[i] != 0x4E800420:                       # bctr
+            continue
+        pc = BASE + i * 4
+        mt = W[i - 1]
+        if mt & 0xFC1FFFFF != 0x7C0903A6:            # mtctr rC
+            continue
+        # 1. range check: cmplwi crN, rX, imm ... bgt/ble crN within 32 insns
+        cmp_at = br_at = None
+        for k in range(1, 33):
+            w = W[i - k]
+            is_bc = w >> 26 == 16 and not w & 3
+            is_bclr = w & 0xFC0007FF == 0x4C000020   # bgtlr/blelr: out of range returns
+            if br_at is None and (is_bc or is_bclr):
+                bo, bi = (w >> 21) & 31, (w >> 16) & 31
+                if bi % 4 == 1 and bo in (12, 4):    # bgt (12) / ble (4) on crN.gt
+                    br_at = (i - k, bo, bi // 4)
+            elif br_at is not None and w >> 26 == 10 and (w >> 23) & 7 == br_at[2] and not (w >> 21) & 1:
+                cmp_at = i - k                       # cmplwi crN, rX, imm
+                break
+        if cmp_at is None:
+            skipped.append((pc, "no range check"))
+            continue
+        cw = W[cmp_at]
+        idx_reg, count = (cw >> 16) & 31, (cw & 0xFFFF) + 1
+        bpc = BASE + br_at[0] * 4
+        tgt = branch_target(bpc, W[br_at[0]])
+        if tgt is None:                              # bgtlr: default is "return"
+            tgt = bpc + 4
+        default = tgt if br_at[1] == 12 else bpc + 4
+        # 2. simulate from the branch to the bctr
+        val, shift, load, table, add_base = {}, {}, None, None, None
+        for j in range(br_at[0] + 1, i - 1):
+            w = W[j]
+            op, rd, ra, rb = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31
+            if op == 15 and ra == 0:                 # lis
+                val[rd] = (w & 0xFFFF) << 16
+            elif op == 14:                           # addi / li
+                val[rd] = ((val.get(ra, 0) if ra else 0) + sx16(w & 0xFFFF)) & 0xFFFFFFFF
+            elif op == 24:                           # ori (nop is ori 0,0,0)
+                if rd or ra or w & 0xFFFF:
+                    val[ra] = val.get(rd, 0) | (w & 0xFFFF)
+            elif op == 21:                           # rlwinm: index << sh
+                shift[ra] = rb                       # (rS in rd field, rA in ra)
+                val.pop(ra, None)
+            elif op == 31:
+                xo = (w >> 1) & 0x3FF
+                if xo in (23, 279, 87):              # lwzx / lhzx / lbzx rD, rA, rB
+                    tb = ra if ra in val else rb
+                    table, load = val.get(tb), {23: 4, 279: 2, 87: 1}[xo]
+                    val.pop(rd, None)
+                    shift[rd] = None
+                elif xo == 266:                      # add rD, rA, rB
+                    add_base = val.get(ra, val.get(rb))
+            # other instructions are ignored
+        if table is None or not BASE <= table < end:
+            skipped.append((pc, "table address not found"))
+            continue
+        labels = []
+        for c in range(count):
+            if load == 4:
+                labels.append(word(table + c * 4))
+            elif load == 2:
+                e = (data[table - BASE + c * 2] << 8) | data[table - BASE + c * 2 + 1]
+                labels.append((add_base or 0) + e)
+            else:
+                e = data[table - BASE + c]
+                lsh = next((v for v in shift.values() if v), 0)  # computed form: byte << 2
+                labels.append((add_base or 0) + (e << lsh if lsh else e))
+        if not all(BASE <= l < end and l % 4 == 0 for l in labels):
+            skipped.append((pc, "labels out of range"))
+            continue
+        tables.append((pc, idx_reg, default, labels, load))
+
+    with open(sys.argv[2], "w") as f:
+        f.write("# Generated by tools/find_switches.py\n")
+        for pc, r, default, labels, _ in tables:
+            f.write("[[switch]]\nbase = 0x%X\nr = %d\ndefault = 0x%X\nlabels = [\n" % (pc, r, default))
+            for l in labels:
+                f.write("    0x%X,\n" % l)
+            f.write("]\n\n")
+    kinds = {}
+    for t in tables:
+        kinds[t[4]] = kinds.get(t[4], 0) + 1
+    print("%d jump tables (word %d, short offset %d, byte offset %d)" % (
+        len(tables), kinds.get(4, 0), kinds.get(2, 0), kinds.get(1, 0)))
+    reasons = {}
+    for _, why in skipped:
+        reasons[why] = reasons.get(why, 0) + 1
+    for why, n in sorted(reasons.items()):
+        print("  skipped %d bctr: %s" % (n, why))
+
+
+if __name__ == "__main__":
+    main()

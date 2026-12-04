@@ -1,0 +1,44 @@
+--- a/XenonRecomp/recompiler.cpp
++++ b/XenonRecomp/recompiler.cpp
+@@ -449,11 +449,11 @@
+ 
+     auto printFunctionCall = [&](uint32_t address)
+         {
+-            if (address == config.longJmpAddress)
++            if (config.longJmpAddresses.count(address))
+             {
+                 println("\tlongjmp(*reinterpret_cast<jmp_buf*>(base + {}.u32), {}.s32);", r(3), r(4));
+             }
+-            else if (address == config.setJmpAddress)
++            else if (config.setJmpAddresses.count(address))
+             {
+                 println("\t{} = ctx;", env());
+                 println("\t{}.s64 = setjmp(*reinterpret_cast<jmp_buf*>(base + {}.u32));", temp(), r(3));
+--- a/XenonRecomp/recompiler_config.cpp
++++ b/XenonRecomp/recompiler_config.cpp
+@@ -46,6 +46,12 @@
+         saveVmx64Address2 = main["savevmx_64_address_2"].value_or(0u);
+         longJmpAddress = main["longjmp_address"].value_or(0u);
+         setJmpAddress = main["setjmp_address"].value_or(0u);
++        if (longJmpAddress != 0) longJmpAddresses.emplace(longJmpAddress);
++        if (setJmpAddress != 0) setJmpAddresses.emplace(setJmpAddress);
++        if (auto a = main["longjmp_addresses"].as_array())
++            for (auto& v : *a) longJmpAddresses.emplace(*v.value<uint32_t>());
++        if (auto a = main["setjmp_addresses"].as_array())
++            for (auto& v : *a) setJmpAddresses.emplace(*v.value<uint32_t>());
+ 
+         if (restGpr14Address == 0) fmt::println("ERROR: __restgprlr_14 address is unspecified");
+         if (saveGpr14Address == 0) fmt::println("ERROR: __savegprlr_14 address is unspecified");
+--- a/XenonRecomp/recompiler_config.h
++++ b/XenonRecomp/recompiler_config.h
+@@ -60,6 +60,10 @@
+     uint32_t saveVmx64Address2 = 0;
+     uint32_t longJmpAddress = 0;
+     uint32_t setJmpAddress = 0;
++    // every address that is setjmp / longjmp: the functions themselves and
++    // the long-branch thunks that games call them through
++    std::unordered_set<uint32_t> setJmpAddresses;
++    std::unordered_set<uint32_t> longJmpAddresses;
+     std::unordered_map<uint32_t, uint32_t> functions;
+     std::unordered_map<uint32_t, uint32_t> invalidInstructions;
+     std::unordered_map<uint32_t, RecompilerMidAsmHook> midAsmHooks;

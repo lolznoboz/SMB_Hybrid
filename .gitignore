@@ -1,0 +1,21 @@
+# Anything made from the game itself stays out of the repo:
+game/
+*.xex
+*.xexp
+*.bin
+*.dat
+recomp/out/
+recomp/*_switch_tables.toml
+# build output
+build/
+*.self
+*.elf
+*.pkg
+
+# third-party source copied in for patching (our changes live in patches/)
+xenonrecomp/
+build-ps3/
+pkg/ICON0.PNG
+*.pkg
+*.self
+*.elf

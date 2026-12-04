@@ -1,0 +1,13 @@
+--- a/XenonRecomp/recompiler.cpp
++++ b/XenonRecomp/recompiler.cpp
+@@ -257,6 +257,10 @@
+         fn.BeginAddress = ByteSwap(fn.BeginAddress);
+         fn.Data = ByteSwap(fn.Data);
+ 
++        // unused (zeroed) .pdata entries would each become an empty "sub_0"
++        if (fn.BeginAddress == 0)
++            continue;
++
+         if (image.symbols.find(fn.BeginAddress) == image.symbols.end())
+         {
+             auto& f = functions.emplace_back();

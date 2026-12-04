@@ -1,0 +1,118 @@
+--- a/XenonRecomp/recompiler_config.h
++++ b/XenonRecomp/recompiler_config.h
+@@ -47,6 +47,15 @@
+     uint32_t saveVmx14Address = 0;
+     uint32_t restVmx64Address = 0;
+     uint32_t saveVmx64Address = 0;
++    // second copies of the helpers (some games link two); 0 = none
++    uint32_t restGpr14Address2 = 0;
++    uint32_t saveGpr14Address2 = 0;
++    uint32_t restFpr14Address2 = 0;
++    uint32_t saveFpr14Address2 = 0;
++    uint32_t restVmx14Address2 = 0;
++    uint32_t saveVmx14Address2 = 0;
++    uint32_t restVmx64Address2 = 0;
++    uint32_t saveVmx64Address2 = 0;
+     uint32_t longJmpAddress = 0;
+     uint32_t setJmpAddress = 0;
+     std::unordered_map<uint32_t, uint32_t> functions;
+--- a/XenonRecomp/recompiler_config.cpp
++++ b/XenonRecomp/recompiler_config.cpp
+@@ -35,6 +35,14 @@
+         saveVmx14Address = main["savevmx_14_address"].value_or(0u);
+         restVmx64Address = main["restvmx_64_address"].value_or(0u);
+         saveVmx64Address = main["savevmx_64_address"].value_or(0u);
++        restGpr14Address2 = main["restgprlr_14_address_2"].value_or(0u);
++        saveGpr14Address2 = main["savegprlr_14_address_2"].value_or(0u);
++        restFpr14Address2 = main["restfpr_14_address_2"].value_or(0u);
++        saveFpr14Address2 = main["savefpr_14_address_2"].value_or(0u);
++        restVmx14Address2 = main["restvmx_14_address_2"].value_or(0u);
++        saveVmx14Address2 = main["savevmx_14_address_2"].value_or(0u);
++        restVmx64Address2 = main["restvmx_64_address_2"].value_or(0u);
++        saveVmx64Address2 = main["savevmx_64_address_2"].value_or(0u);
+         longJmpAddress = main["longjmp_address"].value_or(0u);
+         setJmpAddress = main["setjmp_address"].value_or(0u);
+ 
+--- a/XenonRecomp/recompiler.cpp
++++ b/XenonRecomp/recompiler.cpp
+@@ -168,6 +168,80 @@
+         }
+     }
+ 
++    // second copy of the helpers (restgprlr_14_address_2 and so on)
++    for (size_t i = 14; i < 128; i++)
++    {
++        if (i < 32)
++        {
++            if (config.restGpr14Address2 != 0)
++            {
++                auto& restgpr = functions.emplace_back();
++                restgpr.base = config.restGpr14Address2 + (i - 14) * 4;
++                restgpr.size = (32 - i) * 4 + 12;
++                image.symbols.emplace(Symbol{ fmt::format("__restgprlr_{}_2", i), restgpr.base, restgpr.size, Symbol_Function });
++            }
++
++            if (config.saveGpr14Address2 != 0)
++            {
++                auto& savegpr = functions.emplace_back();
++                savegpr.base = config.saveGpr14Address2 + (i - 14) * 4;
++                savegpr.size = (32 - i) * 4 + 8;
++                image.symbols.emplace(fmt::format("__savegprlr_{}_2", i), savegpr.base, savegpr.size, Symbol_Function);
++            }
++
++            if (config.restFpr14Address2 != 0)
++            {
++                auto& restfpr = functions.emplace_back();
++                restfpr.base = config.restFpr14Address2 + (i - 14) * 4;
++                restfpr.size = (32 - i) * 4 + 4;
++                image.symbols.emplace(fmt::format("__restfpr_{}_2", i), restfpr.base, restfpr.size, Symbol_Function);
++            }
++
++            if (config.saveFpr14Address2 != 0)
++            {
++                auto& savefpr = functions.emplace_back();
++                savefpr.base = config.saveFpr14Address2 + (i - 14) * 4;
++                savefpr.size = (32 - i) * 4 + 4;
++                image.symbols.emplace(fmt::format("__savefpr_{}_2", i), savefpr.base, savefpr.size, Symbol_Function);
++            }
++
++            if (config.restVmx14Address2 != 0)
++            {
++                auto& restvmx = functions.emplace_back();
++                restvmx.base = config.restVmx14Address2 + (i - 14) * 8;
++                restvmx.size = (32 - i) * 8 + 4;
++                image.symbols.emplace(fmt::format("__restvmx_{}_2", i), restvmx.base, restvmx.size, Symbol_Function);
++            }
++
++            if (config.saveVmx14Address2 != 0)
++            {
++                auto& savevmx = functions.emplace_back();
++                savevmx.base = config.saveVmx14Address2 + (i - 14) * 8;
++                savevmx.size = (32 - i) * 8 + 4;
++                image.symbols.emplace(fmt::format("__savevmx_{}_2", i), savevmx.base, savevmx.size, Symbol_Function);
++            }
++        }
++
++        if (i >= 64)
++        {
++            if (config.restVmx64Address2 != 0)
++            {
++                auto& restvmx = functions.emplace_back();
++                restvmx.base = config.restVmx64Address2 + (i - 64) * 8;
++                restvmx.size = (128 - i) * 8 + 4;
++                image.symbols.emplace(fmt::format("__restvmx_{}_2", i), restvmx.base, restvmx.size, Symbol_Function);
++            }
++
++            if (config.saveVmx64Address2 != 0)
++            {
++                auto& savevmx = functions.emplace_back();
++                savevmx.base = config.saveVmx64Address2 + (i - 64) * 8;
++                savevmx.size = (128 - i) * 8 + 4;
++                image.symbols.emplace(fmt::format("__savevmx_{}_2", i), savevmx.base, savevmx.size, Symbol_Function);
++            }
++        }
++    }
++
+     for (auto& [address, size] : config.functions)
+     {
+         functions.emplace_back(address, size);

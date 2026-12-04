@@ -1,0 +1,51 @@
+--- a/XenonRecomp/recompiler.cpp
++++ b/XenonRecomp/recompiler.cpp
+@@ -1301,7 +1301,10 @@
+         if (insn.operands[1] != 0)
+             print("{}.u32 + ", r(insn.operands[1]));
+         println("{}.u32);", r(insn.operands[2]));
+-        println("\t{}.u64 = __builtin_bswap64({}.u64);", r(insn.operands[0]), reserved());
++        if (config.bigEndianHost)
++            println("\t{}.u64 = {}.u64;", r(insn.operands[0]), reserved());
++        else
++            println("\t{}.u64 = __builtin_bswap64({}.u64);", r(insn.operands[0]), reserved());
+         break;
+ 
+     case PPC_INST_LDU:
+@@ -1446,7 +1449,11 @@
+         if (insn.operands[1] != 0)
+             print("{}.u32 + ", r(insn.operands[1]));
+         println("{}.u32);", r(insn.operands[2]));
+-        println("\t{}.u64 = __builtin_bswap32({}.u32);", r(insn.operands[0]), reserved());
++        // the reservation holds memory as stored; on a big-endian host that is already the value
++        if (config.bigEndianHost)
++            println("\t{}.u64 = {}.u32;", r(insn.operands[0]), reserved());
++        else
++            println("\t{}.u64 = __builtin_bswap32({}.u32);", r(insn.operands[0]), reserved());
+         break;
+ 
+     case PPC_INST_LWAX:
+@@ -1761,7 +1768,10 @@
+         print("\t{}.eq = __sync_bool_compare_and_swap(reinterpret_cast<uint64_t*>(base + ", cr(0));
+         if (insn.operands[1] != 0)
+             print("{}.u32 + ", r(insn.operands[1]));
+-        println("{}.u32), {}.s64, __builtin_bswap64({}.s64));", r(insn.operands[2]), reserved(), r(insn.operands[0]));
++        if (config.bigEndianHost)
++            println("{}.u32), {}.s64, {}.s64);", r(insn.operands[2]), reserved(), r(insn.operands[0]));
++        else
++            println("{}.u32), {}.s64, __builtin_bswap64({}.s64));", r(insn.operands[2]), reserved(), r(insn.operands[0]));
+         println("\t{}.so = {}.so;", cr(0), xer());
+         break;
+ 
+@@ -1916,7 +1926,10 @@
+         print("\t{}.eq = __sync_bool_compare_and_swap(reinterpret_cast<uint32_t*>(base + ", cr(0));
+         if (insn.operands[1] != 0)
+             print("{}.u32 + ", r(insn.operands[1]));
+-        println("{}.u32), {}.s32, __builtin_bswap32({}.s32));", r(insn.operands[2]), reserved(), r(insn.operands[0]));
++        if (config.bigEndianHost)
++            println("{}.u32), {}.s32, {}.s32);", r(insn.operands[2]), reserved(), r(insn.operands[0]));
++        else
++            println("{}.u32), {}.s32, __builtin_bswap32({}.s32));", r(insn.operands[2]), reserved(), r(insn.operands[0]));
+         println("\t{}.so = {}.so;", cr(0), xer());
+         break;
+ 

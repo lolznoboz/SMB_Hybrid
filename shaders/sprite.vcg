@@ -1,0 +1,19 @@
+// Sprite vertex program (Cg, compiled with PSL1GHT's cgcomp -v).
+// Positions are screen pixels; projMatrix maps them to clip space.
+// The colour transform rides in TEXCOORD1/2 rather than COLOR0/1 because
+// colour interpolators are clamped to 0..1 and offsets can be negative.
+void main(float4 position   : POSITION,
+          float2 texcoord   : TEXCOORD0,
+          float4 mulColor   : TEXCOORD1,
+          float4 addColor   : TEXCOORD2,
+          uniform float4x4 projMatrix,
+          out float4 oPosition : POSITION,
+          out float2 oTexcoord : TEXCOORD0,
+          out float4 oMul      : TEXCOORD1,
+          out float4 oAdd      : TEXCOORD2)
+{
+    oPosition = mul(projMatrix, position);
+    oTexcoord = texcoord;
+    oMul = mulColor;
+    oAdd = addColor;
+}

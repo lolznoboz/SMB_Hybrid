@@ -1,0 +1,11 @@
+// Sprite fragment program (Cg, compiled with PSL1GHT's cgcomp -f).
+// Flash-style colour transform: out = texel * mul + add.
+void main(float2 texcoord : TEXCOORD0,
+          float4 mulColor : TEXCOORD1,
+          float4 addColor : TEXCOORD2,
+          uniform sampler2D texture,
+          out float4 oColor : COLOR)
+{
+    float4 c = tex2D(texture, texcoord);
+    oColor = c * mulColor + addColor;
+}

@@ -1,0 +1,107 @@
+#---------------------------------------------------------------------------------
+# Hybrid PS3 build (PSL1GHT): the runtime in runtime/ plus the recompiled
+# game code, which tools/build_recomp_ps3.sh compiles into build-ps3/recomp/.
+#
+#   sh tools/build_recomp_ps3.sh          (once, and after every recompile)
+#   make -f Makefile.ps3 pkg              -> SMB_Hybrid.pkg
+#
+# On the PS3, USRDIR (/dev_hdd0/game/SMBH00001/USRDIR/) needs
+# default_plain.xex (tools/xex_uncompress.py). The log goes to
+# USRDIR/hybrid_log.txt.
+#---------------------------------------------------------------------------------
+.SUFFIXES:
+ifeq ($(strip $(PSL1GHT)),)
+PSL1GHT := $(patsubst %/ppu_rules,%,$(firstword $(wildcard $(PS3DEV)/psl1ght/ppu_rules $(PS3DEV)/ppu_rules)))
+export PSL1GHT
+endif
+ifeq ($(strip $(PSL1GHT)),)
+$(error "Please set PSL1GHT in your environment. export PSL1GHT=<path>")
+endif
+
+include $(PSL1GHT)/ppu_rules
+
+LD       := $(CXX)
+
+TARGET   := SMB_Hybrid
+BUILD    := build-ps3/runtime
+SOURCES  := runtime
+SHADERS  := shaders
+INCLUDES := runtime recomp/out
+
+# PSL1GHT passes TITLE to sfo.py as --title, which overrides the one in pkg/sfo.xml
+TITLE    := Super Meat Boy!
+APPID    := SMBH00001
+CONTENTID := UP0001-$(APPID)_00-0000000000000000
+ICON0    := $(CURDIR)/pkg/ICON0.PNG
+SFOXML   := $(CURDIR)/pkg/sfo.xml
+
+CFLAGS   = -O2 -Wall -mcpu=cell -fwrapv -fno-strict-aliasing $(MACHDEP) $(INCLUDE) -DHYBRID_TITLE_ID=\"$(APPID)\" \
+           -DSMB_PLATFORM_PS3 -DSMB_TITLE_ID=\"$(APPID)\"
+CXXFLAGS = $(CFLAGS) -std=gnu++17
+LDFLAGS  = $(MACHDEP) -Wl,-Map,$(notdir $@).map
+
+LIBS     := -lpngdec -lrsx -lgcm_sys -lio -lsysfs -lsysutil -lsysmodule -lrt -llv2 -lm
+
+CGCOMP   ?= $(PS3DEV)/bin/cgcomp
+
+ifneq ($(notdir $(BUILD)),$(notdir $(CURDIR)))
+export OUTPUT   := $(CURDIR)/$(TARGET)
+export VPATH    := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) $(foreach dir,$(SHADERS),$(CURDIR)/$(dir))
+export DEPSDIR  := $(CURDIR)/$(BUILD)
+export BUILDDIR := $(CURDIR)/$(BUILD)
+
+CPPFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
+VCGFILES := $(foreach dir,$(SHADERS),$(notdir $(wildcard $(dir)/*.vcg)))
+FCGFILES := $(foreach dir,$(SHADERS),$(notdir $(wildcard $(dir)/*.fcg)))
+export SHADEROFILES := $(addsuffix .o,$(VCGFILES:.vcg=.vpo)) $(addsuffix .o,$(FCGFILES:.fcg=.fpo))
+export CPPOFILES := $(CPPFILES:.cpp=.o)
+export OFILES  := $(SHADEROFILES) $(CPPOFILES)
+export RECOMP_OBJS := $(wildcard $(CURDIR)/build-ps3/recomp/*.o)
+export INCLUDE := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) $(LIBPSL1GHT_INC) -I$(CURDIR)/$(BUILD)
+export LIBPATHS := $(LIBPSL1GHT_LIB)
+
+.PHONY: $(BUILD) clean pkg stubs
+
+$(BUILD): runtime/imports_auto.cpp
+	@[ -n "$(RECOMP_OBJS)" ] || (echo "no recompiled objects: run sh tools/build_recomp_ps3.sh first"; false)
+	@[ -d $@ ] || mkdir -p $@
+	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile.ps3
+
+runtime/imports_auto.cpp: recomp/out/ppc_recomp_shared.h tools/gen_import_stubs.py
+	@python3 tools/gen_import_stubs.py recomp/out/ppc_recomp_shared.h $@
+
+clean:
+	@echo clean ...
+	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).fake.self $(OUTPUT).pkg
+
+pkg: $(BUILD) $(OUTPUT).pkg
+
+else
+
+DEPENDS := $(CPPOFILES:.o=.d)
+
+$(OUTPUT).self: $(OUTPUT).elf
+$(OUTPUT).elf: $(OFILES) $(RECOMP_OBJS)
+
+# rsx_renderer.cpp includes the headers bin2o makes for the shaders
+$(CPPOFILES): $(SHADEROFILES)
+
+%.vpo: %.vcg
+	@echo $(notdir $<)
+	@$(CGCOMP) -v $< $@
+
+%.fpo: %.fcg
+	@echo $(notdir $<)
+	@$(CGCOMP) -f $< $@
+
+%.vpo.o: %.vpo
+	@echo $(notdir $<)
+	@$(bin2o)
+
+%.fpo.o: %.fpo
+	@echo $(notdir $<)
+	@$(bin2o)
+
+-include $(DEPENDS)
+
+endif

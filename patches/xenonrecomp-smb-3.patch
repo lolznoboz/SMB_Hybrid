@@ -1,0 +1,206 @@
+--- a/XenonRecomp/recompiler_config.h
++++ b/XenonRecomp/recompiler_config.h
+@@ -32,6 +32,8 @@
+     std::string switchTableFilePath;
+     std::unordered_map<uint32_t, RecompilerSwitchTable> switchTables;
+     bool skipLr = false;
++    // emit VMX for a big-endian host (PS3): natural vector layout, vbe_* helpers
++    bool bigEndianHost = false;
+     bool ctrAsLocalVariable = false;
+     bool xerAsLocalVariable = false;
+     bool reservedRegisterAsLocalVariable = false;
+--- a/XenonRecomp/recompiler_config.cpp
++++ b/XenonRecomp/recompiler_config.cpp
+@@ -19,6 +19,7 @@
+         switchTableFilePath = main["switch_table_file_path"].value_or<std::string>("");
+ 
+         skipLr = main["skip_lr"].value_or(false);
++        bigEndianHost = main["big_endian_host"].value_or(false);
+         skipMsr = main["skip_msr"].value_or(false);
+         ctrAsLocalVariable = main["ctr_as_local"].value_or(false);
+         xerAsLocalVariable = main["xer_as_local"].value_or(false);
+--- a/XenonRecomp/recompiler.cpp
++++ b/XenonRecomp/recompiler.cpp
+@@ -597,6 +597,182 @@
+     if (id == PPC_INST_VUPKHSB128 && insn.operands[2] == 0x60) id = PPC_INST_VUPKHSH128;
+     else if (id == PPC_INST_VUPKLSB128 && insn.operands[2] == 0x60) id = PPC_INST_VUPKLSH128;
+ 
++    // ---- big-endian host (PS3): every vector instruction becomes one call
++    // to a vbe_* helper (runtime/ppc_vector_be.h) on registers kept in guest
++    // memory order. Anything not listed falls through to the code below.
++    if (config.bigEndianHost)
++    {
++        auto V = [&](size_t i) { return v(insn.operands[i]); };
++        auto eaXForm = [&]()
++            {
++                print("\t{} = ", ea());
++                if (insn.operands[1] != 0)
++                    print("{}.u32 + ", r(insn.operands[1]));
++                println("{}.u32;", r(insn.operands[2]));
++            };
++        auto rec = [&](const char* fn)
++            {
++                if (strchr(insn.opcode->name, '.'))
++                    println("\t{}({}, {});", fn, cr(6), V(0));
++            };
++
++        bool handled = true;
++        switch (id)
++        {
++        case PPC_INST_LVX: case PPC_INST_LVX128:
++        case PPC_INST_LVEWX: case PPC_INST_LVEWX128: case PPC_INST_LVEHX:
++            eaXForm(); println("\tvbe_lvx({}, base, {});", V(0), ea()); break;
++        case PPC_INST_STVX: case PPC_INST_STVX128:
++            eaXForm(); println("\tvbe_stvx({}, base, {});", V(0), ea()); break;
++        case PPC_INST_LVLX: case PPC_INST_LVLX128:
++            eaXForm(); println("\tvbe_lvlx({}, base, {});", V(0), ea()); break;
++        case PPC_INST_LVRX: case PPC_INST_LVRX128:
++            eaXForm(); println("\tvbe_lvrx({}, base, {});", V(0), ea()); break;
++        case PPC_INST_STVLX: case PPC_INST_STVLX128:
++            eaXForm(); println("\tvbe_stvlx({}, base, {});", V(0), ea()); break;
++        case PPC_INST_STVRX: case PPC_INST_STVRX128:
++            eaXForm(); println("\tvbe_stvrx({}, base, {});", V(0), ea()); break;
++        case PPC_INST_STVEWX: case PPC_INST_STVEWX128:
++            eaXForm(); println("\tvbe_stvewx({}, base, {});", V(0), ea()); break;
++        case PPC_INST_STVEHX:
++            eaXForm(); println("\tvbe_stvehx({}, base, {});", V(0), ea()); break;
++        case PPC_INST_LVSL:
++            eaXForm(); println("\tvbe_lvsl({}, {});", V(0), ea()); break;
++        case PPC_INST_LVSR:
++            eaXForm(); println("\tvbe_lvsr({}, {});", V(0), ea()); break;
++
++        case PPC_INST_VAND: case PPC_INST_VAND128:
++            println("\tvbe_and({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VANDC128:
++            println("\tvbe_andc({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VOR: case PPC_INST_VOR128:
++            println("\tvbe_or({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VXOR: case PPC_INST_VXOR128:
++            println("\tvbe_xor({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VSEL:      // vD, vA, vB, vC(mask)
++            println("\tvbe_sel({}, {}, {}, {});", V(0), V(1), V(2), V(3)); break;
++        case PPC_INST_VSEL128:   // vD, vA, vB, mask = vD
++            println("\tvbe_sel({}, {}, {}, {});", V(0), V(1), V(2), V(0)); break;
++
++        case PPC_INST_VADDUWM:
++            println("\tvbe_adduwm({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VSLW: case PPC_INST_VSLW128:
++            println("\tvbe_slw({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VSRW: case PPC_INST_VSRW128:
++            println("\tvbe_srw({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VSLB:
++            println("\tvbe_slb({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VSPLTISW: case PPC_INST_VSPLTISW128:
++            println("\tvbe_spltisw({}, {});", V(0), int32_t(insn.operands[1])); break;
++        case PPC_INST_VSPLTISB:
++            println("\tvbe_spltisb({}, {});", V(0), int32_t(insn.operands[1])); break;
++        case PPC_INST_VSPLTW: case PPC_INST_VSPLTW128:
++            println("\tvbe_spltw({}, {}, {});", V(0), V(1), insn.operands[2]); break;
++        case PPC_INST_VSPLTH:
++            println("\tvbe_splth({}, {}, {});", V(0), V(1), insn.operands[2]); break;
++        case PPC_INST_VSPLTB:
++            println("\tvbe_spltb({}, {}, {});", V(0), V(1), insn.operands[2]); break;
++        case PPC_INST_VMRGHW: case PPC_INST_VMRGHW128:
++            println("\tvbe_mrghw({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VMRGLW: case PPC_INST_VMRGLW128:
++            println("\tvbe_mrglw({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VPERM: case PPC_INST_VPERM128:
++            println("\tvbe_perm({}, {}, {}, {});", V(0), V(1), V(2), V(3)); break;
++        case PPC_INST_VSLDOI: case PPC_INST_VSLDOI128:
++            println("\tvbe_sldoi({}, {}, {}, {});", V(0), V(1), V(2), insn.operands[3]); break;
++        case PPC_INST_VPERMWI128:
++            println("\tvbe_permwi({}, {}, 0x{:X});", V(0), V(1), insn.operands[2]); break;
++        case PPC_INST_VRLIMI128:
++            println("\tvbe_rlimi({}, {}, {}, {});", V(0), V(1), insn.operands[2], insn.operands[3]); break;
++        case PPC_INST_VPKSWSS128:
++            println("\tvbe_pkswss({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VUPKHSB: case PPC_INST_VUPKHSB128:
++            println("\tvbe_upkhsb({}, {});", V(0), V(1)); break;
++        case PPC_INST_VUPKLSB: case PPC_INST_VUPKLSB128:
++            println("\tvbe_upklsb({}, {});", V(0), V(1)); break;
++        case PPC_INST_VUPKHSH: case PPC_INST_VUPKHSH128:
++            println("\tvbe_upkhsh({}, {});", V(0), V(1)); break;
++        case PPC_INST_VUPKLSH: case PPC_INST_VUPKLSH128:
++            println("\tvbe_upklsh({}, {});", V(0), V(1)); break;
++
++        case PPC_INST_VADDFP: case PPC_INST_VADDFP128:
++            println("\tvbe_addfp({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VSUBFP: case PPC_INST_VSUBFP128:
++            println("\tvbe_subfp({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VMULFP128:
++            println("\tvbe_mulfp({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VMADDFP:      // vD, vA, vC, vB: vA*vC + vB
++            println("\tvbe_maddfp({}, {}, {}, {});", V(0), V(1), V(2), V(3)); break;
++        case PPC_INST_VMADDFP128:   // vD, vA, vB, vD: vA*vB + vD
++            println("\tvbe_maddfp({}, {}, {}, {});", V(0), V(1), V(2), V(0)); break;
++        case PPC_INST_VMADDCFP128:  // vD, vA, vD, vB: vA*vD + vB
++            println("\tvbe_maddfp({}, {}, {}, {});", V(0), V(1), V(0), V(3)); break;
++        case PPC_INST_VNMSUBFP:     // vD, vA, vC, vB: -(vA*vC - vB)
++            println("\tvbe_nmsubfp({}, {}, {}, {});", V(0), V(1), V(2), V(3)); break;
++        case PPC_INST_VNMSUBFP128:  // vD, vA, vB, vD: -(vA*vB - vD)
++            println("\tvbe_nmsubfp({}, {}, {}, {});", V(0), V(1), V(2), V(0)); break;
++        case PPC_INST_VMAXFP: case PPC_INST_VMAXFP128:
++            println("\tvbe_maxfp({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VMINFP: case PPC_INST_VMINFP128:
++            println("\tvbe_minfp({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VREFP: case PPC_INST_VREFP128:
++            println("\tvbe_refp({}, {});", V(0), V(1)); break;
++        case PPC_INST_VRSQRTEFP: case PPC_INST_VRSQRTEFP128:
++            println("\tvbe_rsqrtefp({}, {});", V(0), V(1)); break;
++        case PPC_INST_VEXPTEFP: case PPC_INST_VEXPTEFP128:
++            println("\tvbe_exptefp({}, {});", V(0), V(1)); break;
++        case PPC_INST_VLOGEFP: case PPC_INST_VLOGEFP128:
++            println("\tvbe_logefp({}, {});", V(0), V(1)); break;
++        case PPC_INST_VRFIN: case PPC_INST_VRFIN128:
++            println("\tvbe_rfin({}, {});", V(0), V(1)); break;
++        case PPC_INST_VRFIZ: case PPC_INST_VRFIZ128:
++            println("\tvbe_rfiz({}, {});", V(0), V(1)); break;
++        case PPC_INST_VRFIM: case PPC_INST_VRFIM128:
++            println("\tvbe_rfim({}, {});", V(0), V(1)); break;
++        case PPC_INST_VMSUM4FP128:
++            println("\tvbe_msum4fp({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VMSUM3FP128:
++            println("\tvbe_msum3fp({}, {}, {});", V(0), V(1), V(2)); break;
++        case PPC_INST_VCSXWFP128: case PPC_INST_VCFSX:
++            println("\tvbe_csxwfp({}, {}, {});", V(0), V(1), insn.operands[2]); break;
++        case PPC_INST_VCUXWFP128: case PPC_INST_VCFUX:
++            println("\tvbe_cuxwfp({}, {}, {});", V(0), V(1), insn.operands[2]); break;
++        case PPC_INST_VCFPSXWS128:
++            println("\tvbe_cfpsxws({}, {}, {});", V(0), V(1), insn.operands[2]); break;
++        case PPC_INST_VCFPUXWS128:
++            println("\tvbe_cfpuxws({}, {}, {});", V(0), V(1), insn.operands[2]); break;
++
++        case PPC_INST_VCMPEQFP: case PPC_INST_VCMPEQFP128:
++            println("\tvbe_cmpeqfp({}, {}, {});", V(0), V(1), V(2)); rec("vbe_cr6"); break;
++        case PPC_INST_VCMPGTFP: case PPC_INST_VCMPGTFP128:
++            println("\tvbe_cmpgtfp({}, {}, {});", V(0), V(1), V(2)); rec("vbe_cr6"); break;
++        case PPC_INST_VCMPGEFP: case PPC_INST_VCMPGEFP128:
++            println("\tvbe_cmpgefp({}, {}, {});", V(0), V(1), V(2)); rec("vbe_cr6"); break;
++        case PPC_INST_VCMPEQUW: case PPC_INST_VCMPEQUW128:
++            println("\tvbe_cmpequw({}, {}, {});", V(0), V(1), V(2)); rec("vbe_cr6"); break;
++        case PPC_INST_VCMPBFP: case PPC_INST_VCMPBFP128:
++            println("\tvbe_cmpbfp({}, {}, {});", V(0), V(1), V(2)); rec("vbe_cr6_bounds"); break;
++
++        case PPC_INST_VUPKD3D128:
++            println("\tif (!vbe_upkd3d({}, {}, {})) __builtin_trap();", V(0), V(1), insn.operands[2] >> 2); break;
++        case PPC_INST_VPKD3D128:
++            println("\tif (!vbe_pkd3d({}, {}, {}, {}, {})) __builtin_trap();", V(0), V(1), insn.operands[2], insn.operands[3], insn.operands[4]); break;
++
++        default:
++            handled = false;
++            if (insn.opcode->name[0] == 'v' || strstr(insn.opcode->name, "vx") || strstr(insn.opcode->name, "lvs"))
++                fmt::println("big_endian_host: no big-endian form for {} at {:X}, using the little-endian code", insn.opcode->name, base);
++            break;
++        }
++
++        if (handled)
++        {
++            if (midAsmHook != config.midAsmHooks.end() && midAsmHook->second.afterInstruction)
++                printMidAsmHook();
++            return true;
++        }
++    }
++
+     switch (id)
+     {
+     case PPC_INST_ADD:
